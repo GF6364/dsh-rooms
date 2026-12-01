@@ -141,6 +141,9 @@ window.__ModuleLoader__.load({
       const [dragging, setDragging] = useState(false);
       const [idleDraft, setIdleDraft] = useState('');
       const [savedNote, setSavedNote] = useState('');
+  const [busyDraft, setBusyDraft] = useState('');
+  const [badCodeDraft, setBadCodeDraft] = useState('');
+  const [noReportDraft, setNoReportDraft] = useState('');
       const draggingRef = useRef(null);
 
       const load = useCallback(async () => {
@@ -148,6 +151,9 @@ window.__ModuleLoader__.load({
           const next = await call('list');
           setData(next);
           setIdleDraft((draft) => (draft === '' ? String(next.idleTimeoutMinutes) : draft));
+      setBusyDraft((d) => (d === '' ? String(next.busyHint ?? '') : d));
+      setBadCodeDraft((d) => (d === '' ? String(next.badCodeHint ?? '') : d));
+      setNoReportDraft((d) => (d === '' ? String(next.noReportHint ?? '') : d));
           setError('');
         } catch (err) {
           setError(String(err.message || err));
@@ -174,9 +180,9 @@ window.__ModuleLoader__.load({
       const act = useCallback(async (method, payload, after) => {
         setBusy(true);
         try {
-          await call(method, payload);
+      const 结果 = await call(method, payload);
           await load();
-          if (after) await after();
+      if (after) await after(结果);
         } catch (err) {
           setError(String(err.message || err));
         } finally {
@@ -324,6 +330,47 @@ window.__ModuleLoader__.load({
           savedNote ? h('span', { style: S.muted }, savedNote) : null,
         ),
         h('div', { style: { borderTop: `1px solid ${C.border}`, margin: '6px 0' } }),
+  h('div', { style: S.title }, '提示文案（可留空）'),
+  h('div', { style: S.muted }, '房间正忙、排队被拦下时给派活方看的提示。留空则不显示额外指引。'),
+  h('textarea', {
+    style: { ...S.input, width: '100%', minHeight: 90, fontFamily: 'inherit', marginTop: 4 },
+    value: busyDraft,
+    placeholder: '例如：先做三件事，做完再决定……',
+    onChange: (event) => { setBusyDraft(event.target.value); setSavedNote(''); },
+  }),
+  h('div', { style: { ...S.muted, marginTop: 8 } }, '验证码无效时的提示'),
+  h('textarea', {
+    style: { ...S.input, width: '100%', minHeight: 44, fontFamily: 'inherit', marginTop: 4 },
+    value: badCodeDraft,
+    onChange: (event) => { setBadCodeDraft(event.target.value); setSavedNote(''); },
+  }),
+  h('div', { style: { ...S.muted, marginTop: 8 } }, '房间没回报时的提示'),
+  h('textarea', {
+    style: { ...S.input, width: '100%', minHeight: 44, fontFamily: 'inherit', marginTop: 4 },
+    value: noReportDraft,
+    onChange: (event) => { setNoReportDraft(event.target.value); setSavedNote(''); },
+  }),
+  h('div', { style: { ...S.header, marginTop: 8 } },
+    h('button', {
+      style: S.button, disabled: busy,
+      onClick: () => void act('setConfig', {
+        idleTimeoutMinutes: Number(idleDraft),
+        busyHint: busyDraft,
+        badCodeHint: badCodeDraft,
+        noReportHint: noReportDraft,
+      }, async (res) => {
+        // 用服务端返回值回填，保证界面显示的就是存下来的内容
+        if (res && typeof res === 'object') {
+          setBusyDraft(String(res.busyHint ?? ''));
+          setBadCodeDraft(String(res.badCodeHint ?? ''));
+          setNoReportDraft(String(res.noReportHint ?? ''));
+        }
+        setSavedNote(T.saved);
+      }),
+    }, T.save),
+    savedNote ? h('span', { style: S.muted }, savedNote) : null,
+  ),
+  h('div', { style: { borderTop: `1px solid ${C.border}`, margin: '6px 0' } }),
         h('div', { style: S.title }, T.nameNote),
       );
 

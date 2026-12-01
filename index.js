@@ -733,7 +733,7 @@ export function apply(ctx, rawConfig) {
         if (!pending.has(room.id)) return;
         pending.delete(room.id);
         const text =
-          `[房间回报 · ${roomLabel(room)}]\n状态: 没回报\n${(state.settings?.noReportHint ?? config.noReportHint)}`;
+          `[房间回报 · ${roomLabel(room)}]\n状态: 没回报${((state.settings?.noReportHint || config.noReportHint) ? '\n' + (state.settings?.noReportHint || config.noReportHint) : '')}`;
         rememberReport(room.id, { status: 'silent', summary: text });
         void deliverReport(room.id, text);
         return;
@@ -802,6 +802,9 @@ export function apply(ctx, rawConfig) {
     return {
       defaultCwd,
       idleTimeoutMinutes: idleMinutes(),
+          busyHint: state.settings.busyHint ?? '',
+          badCodeHint: state.settings.badCodeHint ?? '',
+          noReportHint: state.settings.noReportHint ?? '',
       groups: state.groups.map((group) => ({ ...group })),
       rooms: roomEntries,
     };
@@ -823,11 +826,20 @@ export function apply(ctx, rawConfig) {
       room: moveRoom(String(payload.room ?? ''), payload.group ? String(payload.group) : null),
     }),
     setConfig: (payload) => {
-      const minutes = Number(payload.idleTimeoutMinutes);
-      if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) throw new Error('提醒分钟数要写 0–1440 之间的数字');
-      state.settings.idleTimeoutMinutes = minutes;
+          if (payload.idleTimeoutMinutes !== undefined) {
+            const minutes = Number(payload.idleTimeoutMinutes);
+            if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) throw new Error('提醒分钟数要写 0–1440 之间的数字');
+            state.settings.idleTimeoutMinutes = minutes;
+          }
+          // 三项提示文案：不传就不动；传空字符串表示清掉（用默认/不显示）
+          for (const k of ['busyHint', 'badCodeHint', 'noReportHint']) {
+            if (payload[k] === undefined) continue;
+            const v = String(payload[k] ?? '').trim();
+            if (v) state.settings[k] = v;
+            else delete state.settings[k];
+          }
       persist();
-      return { ok: true, idleTimeoutMinutes: idleMinutes() };
+          return { ok: true, idleTimeoutMinutes: idleMinutes(), busyHint: state.settings.busyHint ?? '', badCodeHint: state.settings.badCodeHint ?? '', noReportHint: state.settings.noReportHint ?? '' };
     },
   };
 
