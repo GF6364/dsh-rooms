@@ -1,0 +1,35 @@
+# dsh-rooms 的 bundle patch：只插一行 Host 行。
+# 浏览器端那一半由 package.json 的 dsh.client 声明，loader 会自动打包并在页面里懒加载。
+#
+# 这是一个通用模板：房间留空，不绑定任何人的路径和会话。
+# 想加房间，在你自己的 cordis.patch.yml 里覆盖 config.rooms 即可，不用改这个文件。
+- insert:
+    - id: rooms-open
+      name: dsh-rooms
+      config:
+        # 房间列表：这些只是「预置房间」，给它们绑会话、定目录和岗位说明。
+        # 工作区里的每个会话本来都是房间，不用在这里登记；title 只是还没标题时的占位名。
+        #
+        # 示例（复制到你自己的配置里，把 cwd / sessionId 换成你自己的）：
+        # rooms:
+        #   - id: pianchang
+        #     title: 片场
+        #     description: 拍片、剪片、配音。
+        #     cwd: 'D:\work'
+        #     sessionId: 'session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+        rooms: []
+        # 房间默认工作目录；不填就用进程当前目录。
+        # defaultCwd: 'D:\work'
+        # 多久没动静就提醒（分钟），0 = 不提醒；也能在面板「配置」页改。
+        # idleTimeoutMinutes: 15
+        # 状态文件目录，默认 ~/.dsh-rooms
+        # stateDir: 'D:\work\.rooms'
+        # 面板接口前缀，默认 /dsh-rooms/api
+        # apiPrefix: '/dsh-rooms/api'
+        # 以下三项在面板「配置」页也能改：
+        # 目标房间正忙、排队被拦下时给派活方的提示
+        # busyHint: ''
+        # 排队验证码无效时的提示
+        # badCodeHint: ''
+        # 房间没回报时的提示
+        # noReportHint: ''
