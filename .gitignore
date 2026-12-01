@@ -1,3 +1,6 @@
 ﻿node_modules/
 *.log
 .DS_Store
+
+# 本机配置：含本机路径与 sessionId，不入库
+cordis.patch.yml
