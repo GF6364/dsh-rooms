@@ -392,13 +392,20 @@ export function apply(ctx, rawConfig) {
     }
     const 队列 = Array.isArray(状态?.queue) ? 状态.queue : [];
     const 命中 = [];
+    const reportSummaries = new Map();
+    for (const list of Object.values(state.reports ?? {})) for (const r of (list ?? [])) {
+      const prefix = String(r.summary ?? '').trim().slice(0, 30);
+      if (prefix) reportSummaries.set(prefix, r.id);
+    }
     for (const 项 of 队列) {
       const 文 = JSON.stringify(项?.content ?? '');
       if (!文.includes('房间回报')) continue;
       const m = 文.match(/\[id:([0-9a-fA-F-]{8,})\]/);
       const id = m?.[1] ?? '';
-      if (只匹配id && id !== 只匹配id) continue;
-      命中.push({ itemId: 项.id, reportId: id, 文 });
+      const fallback = id ? '' : [...reportSummaries.entries()].find(([prefix]) => 文.includes(prefix));
+      if (只匹配id && id !== 只匹配id && fallback?.[1] !== 只匹配id) continue;
+      if (!id && !fallback) continue;
+      命中.push({ itemId: 项.id, reportId: id || fallback[1], 文 });
     }
     const 清掉 = [];
     for (const h of 命中) {
@@ -515,12 +522,33 @@ export function apply(ctx, rawConfig) {
     return senderRoom;
   }
 
+  // 2026-11-24 主人定：目标房间正在干活时，排队一律拦下，先发验证码；
+  // 带上正确验证码再发一次才真正进队列；验证码一次性，申请插队时清掉。
+  const 排队码 = new Map();
+  function 发排队码(key){const c=String(Math.floor(10000000+Math.random()*89999999));排队码.set(key,c);return c;}
+  function 清理排队码(roomId){for(const k of [...排队码.keys()])if(k.endsWith('|'+roomId))排队码.delete(k);}
+
   async function sendToRoom(room, task, senderId, options = {}) {
     assertCanSend(room, senderId);
+    if (options.插队) 清理排队码(room.id);
+    else if (isWorking(room.id)) {
+      const key = String(senderId || '') + '|' + room.id;
+      const 给的 = String(options.验证码 || '').trim();
+      if (!给的) {
+        const c = 发排队码(key);
+        return { 拦住: true, 提示: '⛔ 停下，别急着带验证码。\n\n「' + roomLabel(room) + '」正在干活，这条排队被拦下了。\n\n先做三件事，做完再决定：\n1. 重读 D:\\dafeiyu\\笔记\\抖音流水线-铁律.md（尤其第零条之六、七：动别的会话先查状态、派活前先看对方在干什么）。\n2. 当场查目标房间的会话文件 session.v4.jsonl.zstd 修改时间和最近工具调用，确认它此刻在干什么。\n3. 判断这条该不该排队：该等就等、该插队就走插队、同内容的重复任务直接不发。\n\n确认要排队，再带上验证码[' + c + '] 调用 room_send（room 与 task 保持不变）。不带上面三步的确认，不许用这张验证码。\n\n注意：这次没有发出去。在拿到成功返回的消息 id 之前，不许对外声称已经发出。' };
+      }
+      const 存的 = 排队码.get(key);
+      if (!存的 || 存的 !== 给的) {
+        return { 拦住: true, 提示: '验证码无效或已用过。先读取铁律；确需排队就重新调用 room_send 领一张新验证码。' };
+      }
+      排队码.delete(key);
+    }
     state.senders[room.id] = senderId;
     persist();
     const agent = await ensureRoomAgent(room);
-    const body = config.reportHint ? `${task}\n\n${config.reportHint}` : task;
+    const 消息id = randomUUID();
+    const body = (config.reportHint ? `${task}\n\n${config.reportHint}` : task) + `\n\n[room-msg:${消息id}]`;
     const 会话 = roomSessionId(room.id);
 
     // 插队：把它作为 steering 消息塞进正在跑的那一轮，不排在队尾
@@ -537,7 +565,7 @@ export function apply(ctx, rawConfig) {
           }, new AbortController().signal);
           pending.set(room.id, Date.now());
           log(`插队给 ${room.id}（${body.length} 字，steering）`);
-          return { 插队: true };
+          return { 插队: true, 消息id };
         } catch (error) {
           warn(`插队失败，退回排队: ${error?.message ?? error}`);
         }
@@ -551,7 +579,7 @@ export function apply(ctx, rawConfig) {
     });
     pending.set(room.id, Date.now());
     log(`派活给 ${room.id}（${body.length} 字）`);
-    return { 插队: false };
+    return { 插队: false, 消息id };
   }
 
   /** 回报只回给派活方；派活方已经没了就只留在面板，不兜底、不硬塞 */
@@ -705,8 +733,7 @@ export function apply(ctx, rawConfig) {
         if (!pending.has(room.id)) return;
         pending.delete(room.id);
         const text =
-          `[房间回报 · ${roomLabel(room)}]\n状态: 没回报\n这一轮跑完了，但房间没调用 room_report。\n` +
-          '去会话里看它干了什么，下次派活记得盯一句「干完用 room_report 回报」。';
+          `[房间回报 · ${roomLabel(room)}]\n状态: 没回报\n先去读取一下铁律文件,然后找一下原因再继续处理`;
         rememberReport(room.id, { status: 'silent', summary: text });
         void deliverReport(room.id, text);
         return;
@@ -1144,13 +1171,14 @@ export function apply(ctx, rawConfig) {
 
   ctx.tools.register({
     name: 'room_send',
-    description: '把一件事派给同组的某个房间。房间是独立会话，有自己的职责和目录；派完立刻返回，不等它干完。',
+    description: '把一件事派给同组的某个房间。房间是独立会话，有自己的职责和目录；派完立刻返回，不等它干完。成功时返回消息 id；只有拿到 id 才算发出去，回复主人时要把 id 一起写出来，拦截提示里没有 id 就是没发。',
     parameters: {
       type: 'object',
       properties: {
         room: { type: 'string', description: '房间 id，见 room_list' },
         task: { type: 'string', description: '要它干的事，写清楚交付要求' },
         插队: { type: 'boolean', description: 'true 时作为插队消息塞进它正在跑的那一轮，不排队；只补充内容、不想打断时用它' },
+        验证码: { type: 'string', description: '目标房间正在干活、排队被拦下时，插件会返回验证码；确认要排队就带上它再发一次' },
       },
       required: ['room', 'task'],
       additionalProperties: false,
@@ -1164,15 +1192,74 @@ export function apply(ctx, rawConfig) {
         room: { type: 'string', required: true, max: 64 },
         task: { type: 'string', required: true, min: 8, max: 20000 },
         插队: { type: 'boolean' },
+        验证码: { type: 'string', max: 32 },
       });
       const room = rooms.get(args.room);
       if (!room) throw new Error(`没有这个房间: ${args.room}（可用: ${[...rooms.keys()].join(', ') || '无'}）`);
       const senderId = exec?.agent?.id ?? exec?.agent?.session?.header?.id;
-      const 结果 = await sendToRoom(room, args.task, senderId, { 插队: args.插队 === true });
+
+      const 结果 = await sendToRoom(room, args.task, senderId, { 插队: args.插队 === true, 验证码: args.验证码 });
+      if (结果.拦住) return { ok: true, detail: 结果.提示 };
       return {
         ok: true,
-        detail: `已${结果.插队 ? '插队' : '派'}给「${roomLabel(room)}」（${groupName(groupOf(room.id))}）`,
+        detail: `✓ 已${结果.插队 ? '插队' : '派'}给「${roomLabel(room)}」｜消息 id：${结果.消息id}\n（回复主人时必须原样带上这个 id，没有 id 就等于没发出去）`,
       };
+    },
+  });
+
+  ctx.tools.register({
+    name: 'room_recall',
+    description: '召回一条已经派出去的排队消息：如果它还在对方排队里，就撤掉并回报成功；如果已经被处理，回报失败。需要 room_send 返回的消息 id。',
+    parameters: {
+      type: 'object',
+      properties: {
+        room: { type: 'string', description: '房间 id，见 room_list' },
+        id: { type: 'string', description: 'room_send 返回的消息 id' },
+      },
+      required: ['room', 'id'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', properties: { ok: { type: 'boolean' }, detail: { type: 'string' } }, required: ['ok'], additionalProperties: false },
+      render: (_a, v) => [{ type: 'text', text: v.detail ?? '' }],
+    },
+    async execute(rawArgs) {
+      const a = validate('room_recall', rawArgs ?? {}, {
+        room: { type: 'string', required: true, max: 64 },
+        id: { type: 'string', required: true, max: 64 },
+      });
+      const room = rooms.get(a.room);
+      if (!room) throw new Error(`没有这个房间: ${a.room}`);
+      const 会话 = roomSessionId(room.id);
+      const ctrl = ctx.get?.('sessionController');
+      if (!ctrl?.state || !会话) {
+        return { ok: false, detail: '召回失败：拿不到会话排队，无法确认这条消息的状态' };
+      }
+      let 状态;
+      try {
+        状态 = await ctrl.state({ sessionId: 会话 }, new AbortController().signal);
+      } catch (error) {
+        return { ok: false, detail: `召回失败：读会话排队出错（${error?.message ?? error}）` };
+      }
+      const 标记 = `[room-msg:${a.id}]`;
+      const 队列 = Array.isArray(状态?.queue) ? 状态.queue : [];
+      const 命中 = 队列.filter((项) => JSON.stringify(项?.content ?? '').includes(标记));
+      if (命中.length) {
+        let 撤 = 0;
+        for (const 项 of 命中) {
+          try {
+            await ctrl.updateQueue({ sessionId: 会话, itemId: 项.id, action: { kind: 'remove' } });
+            撤 += 1;
+          } catch (error) {
+            warn(`召回撤单失败: ${error?.message ?? error}`);
+          }
+        }
+        if (撤 > 0) return { ok: true, detail: `召回成功：已从「${roomLabel(room)}」的排队里撤掉 ${撤} 条` };
+        return { ok: false, detail: '召回失败：找到这条消息但撤不掉（可能正在投递）' };
+      }
+      const 在跑 = Boolean(状态?.running || 状态?.active);
+      if (在跑) return { ok: false, detail: '召回失败：这条消息已经开始处理了，撤不回来' };
+      return { ok: false, detail: '召回失败：排队里找不到这条消息（可能已处理完，或 id 不对）' };
     },
   });
 
@@ -1206,8 +1293,10 @@ export function apply(ctx, rawConfig) {
       const sid = exec?.agent?.id ?? exec?.agent?.session?.header?.id;
       if (!sid) throw new Error('拿不到会话 id，回不了报');
       const room = roomOfSession(sid) ?? rooms.get(ensureRoomForSession(sid, undefined, defaultCwd));
+      const reportId = randomUUID();
       const text = [
         `[房间回报 · ${roomLabel(room)}]`,
+        `[id:${reportId}]`,
         `状态: ${args.status}`,
         args.summary,
         args.files?.length ? `产出: ${args.files.join(', ')}` : '',
@@ -1217,6 +1306,7 @@ export function apply(ctx, rawConfig) {
       pending.delete(room.id);
       超时次数.delete(room.id);
       rememberReport(room.id, {
+        id: reportId,
         status: args.status,
         summary: args.summary,
         files: args.files ?? [],
@@ -1320,3 +1410,4 @@ export function apply(ctx, rawConfig) {
 
 
 
+// HMR touch 2026-11-19 10:49
