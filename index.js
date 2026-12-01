@@ -392,20 +392,14 @@ export function apply(ctx, rawConfig) {
     }
     const 队列 = Array.isArray(状态?.queue) ? 状态.queue : [];
     const 命中 = [];
-    const reportSummaries = new Map();
-    for (const list of Object.values(state.reports ?? {})) for (const r of (list ?? [])) {
-      const prefix = String(r.summary ?? '').trim().slice(0, 30);
-      if (prefix) reportSummaries.set(prefix, r.id);
-    }
     for (const 项 of 队列) {
       const 文 = JSON.stringify(项?.content ?? '');
       if (!文.includes('房间回报')) continue;
       const m = 文.match(/\[id:([0-9a-fA-F-]{8,})\]/);
       const id = m?.[1] ?? '';
-      const fallback = id ? '' : [...reportSummaries.entries()].find(([prefix]) => 文.includes(prefix));
-      if (只匹配id && id !== 只匹配id && fallback?.[1] !== 只匹配id) continue;
-      if (!id && !fallback) continue;
-      命中.push({ itemId: 项.id, reportId: id || fallback[1], 文 });
+        if (只匹配id && id !== 只匹配id) continue;
+        if (!id) continue;
+        命中.push({ itemId: 项.id, reportId: id, 文 });
     }
     const 清掉 = [];
     for (const h of 命中) {
@@ -536,11 +530,11 @@ export function apply(ctx, rawConfig) {
       const 给的 = String(options.验证码 || '').trim();
       if (!给的) {
         const c = 发排队码(key);
-          return { 拦住: true, 提示: '⛔ 「' + roomLabel(room) + '」正在干活，这条排队被拦下了。' + ((state.settings?.busyHint ?? config.busyHint) ? '\n\n' + (state.settings?.busyHint ?? config.busyHint) : '') + '\n\n确需排队就带验证码再发一次。' };
+            return { 拦住: true, 提示: '⛔ 「' + roomLabel(room) + '」正在干活，这条排队被拦下了。' + (state.settings.busyHint ? '\n\n' + state.settings.busyHint : '') + '\n\n确需排队就带验证码再发一次。' };
       }
       const 存的 = 排队码.get(key);
       if (!存的 || 存的 !== 给的) {
-        return { 拦住: true, 提示: (state.settings?.badCodeHint ?? config.badCodeHint) };
+        return { 拦住: true, 提示: '验证码无效或已用过，请重新领取。' + (state.settings.badCodeHint ? '\n\n' + state.settings.badCodeHint : '') };
       }
       排队码.delete(key);
     }
@@ -733,7 +727,7 @@ export function apply(ctx, rawConfig) {
         if (!pending.has(room.id)) return;
         pending.delete(room.id);
         const text =
-          `[房间回报 · ${roomLabel(room)}]\n状态: 没回报${((state.settings?.noReportHint || config.noReportHint) ? '\n' + (state.settings?.noReportHint || config.noReportHint) : '')}`;
+            `[房间回报 · ${roomLabel(room)}]\n状态: 没回报${state.settings.noReportHint ? '\n' + state.settings.noReportHint : ''}`;
         rememberReport(room.id, { status: 'silent', summary: text });
         void deliverReport(room.id, text);
         return;
@@ -1128,14 +1122,16 @@ export function apply(ctx, rawConfig) {
                 } catch { /* 删不掉也继续，正文照样给 */ }
               }
               const 正文 = String(项?.content?.[0]?.text ?? 文);
-              // 台账里能对上的标成已取，避免下次又列出来
               const 首行 = 正文.split('\n').slice(0, 3).join('\n');
-              for (const list of Object.values(state.reports ?? {})) {
-                for (const r of list ?? []) {
-                  if (!r.read && 正文.includes(String(r.summary ?? '').slice(0, 30))) r.read = true;
-                }
+          // 台账里能对上的标成已取，避免下次又列出来；只按 [id:] 精确匹配，不靠摘要猜
+          const 回报id = 正文.match(/\[id:([0-9a-fA-F-]{8,})\]/)?.[1];
+          if (回报id) {
+            for (const list of Object.values(state.reports ?? {})) {
+              for (const r of list ?? []) {
+                if (r.id === 回报id) r.read = true;
               }
-              persist();
+            }
+          }
               return { detail: '从会话排队里摘到一条回报：\n' + 首行 };
             }
           } catch { /* 读不到排队就算了，下一轮再看 */ }
