@@ -17,7 +17,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export const name = 'rooms';
-export const inject = ['agents', 'tools'];
+export const inject = ['agents', 'tools', 'sessionController'];
 
 const DEFAULT_API_PREFIX = '/dsh-rooms/api';
 const REPORT_KEEP = 50;
