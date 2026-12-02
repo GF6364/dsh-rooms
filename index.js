@@ -383,7 +383,9 @@ export function apply(ctx, rawConfig) {
    */
   async function 清会话排队({ 会话, 只匹配id = '' } = {}) {
     const ctrl = ctx.get?.('sessionController');
-    if (!ctrl?.state || !会话) return { 可用: false, 清掉: [], 说明: '拿不到会话排队（缺 sessionController 或会话 id）' };
+    if (!ctrl) return { 可用: false, 清掉: [], 说明: '清排队失败：拿不到 sessionController 服务（检查 DSH 版本和 profile 的插件环境，确认没有重复安装旧版 dsh-rooms）' };
+    if (typeof ctrl.state !== 'function') return { 可用: false, 清掉: [], 说明: '清排队失败：sessionController 存在但没有 state 方法（DSH 版本可能不兼容）' };
+    if (!会话) return { 可用: false, 清掉: [], 说明: '清排队失败：拿不到当前会话 id（exec.agent.id 是空的）' };
     let 状态;
     try {
       状态 = await ctrl.state({ sessionId: 会话 }, new AbortController().signal);
@@ -1240,8 +1242,14 @@ export function apply(ctx, rawConfig) {
       if (!room) throw new Error(`没有这个房间: ${a.room}`);
       const 会话 = roomSessionId(room.id);
       const ctrl = ctx.get?.('sessionController');
-      if (!ctrl?.state || !会话) {
-        return { ok: false, detail: '召回失败：拿不到会话排队，无法确认这条消息的状态' };
+      if (!ctrl) {
+        return { ok: false, detail: '召回失败：拿不到 sessionController 服务（检查 DSH 版本和 profile 的插件环境，确认没有重复安装旧版 dsh-rooms）' };
+      }
+      if (typeof ctrl.state !== 'function') {
+        return { ok: false, detail: '召回失败：sessionController 存在但没有 state 方法（DSH 版本可能不兼容）' };
+      }
+      if (!会话) {
+        return { ok: false, detail: '召回失败：目标房间没有绑定会话 id（state.sessions 和配置里都没取到）' };
       }
       let 状态;
       try {
